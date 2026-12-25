@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Jadwal Kereta - aplikasi jadwal dan pemesanan tiket kereta. Tugas Akhir Teknologi Web Service, Muhammad Najiyullah (22670124).">
+  <meta name="theme-color" content="#0076dc">
+  <title>Jadwal Kereta - Muhammad Najiyullah (22670124)</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/img/favicon.svg">
+  <link rel="preload" as="font" type="font/woff2" href="./assets/fonts/plus-jakarta-sans-latin.woff2" crossorigin>
+  <link rel="stylesheet" href="./css/tokens.css?v=20261226">
+  <link rel="stylesheet" href="./css/base.css?v=20261226">
+  <link rel="stylesheet" href="./css/components.css?v=20261226">
+  <link rel="stylesheet" href="./css/pages.css?v=20261226">
+</head>
+<body>
+  <a class="skip-link" href="#konten">Lewati ke konten</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#/" aria-label="Jadwal Kereta - Muhammad Najiyullah (22670124)">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <rect x="5" y="3" width="14" height="14" rx="3"></rect>
+            <path d="M5 11h14M8 21l2-4M16 21l-2-4M8.5 7.5h.01M15.5 7.5h.01"></path>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-title">Jadwal Kereta</span>
+          <span class="brand-sub">Muhammad Najiyullah (22670124)</span>
+        </span>
+      </a>
+
+      <nav id="main-nav" class="main-nav" aria-label="Navigasi utama"></nav>
+
+      <button id="header-account" class="header-account" type="button" data-account-open aria-label="Buka menu akun" aria-haspopup="dialog" aria-controls="account-sheet">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+          <path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z"></path>
+        </svg>
+        <span class="header-account-initials" hidden></span>
+      </button>
+    </div>
+  </header>
+
+  <main id="konten" class="site-main" tabindex="-1">
+    <noscript>
+      <div class="alert alert-warning" style="max-width: 720px; margin: 16px auto;">
+        <strong>JavaScript nonaktif</strong>
+        <span>Aplikasi ini membutuhkan JavaScript untuk berjalan. Aktifkan JavaScript di peramban Anda lalu muat ulang halaman.</span>
+      </div>
+    </noscript>
+    <p class="loading" role="status" style="padding: 24px var(--gutter);">Memuat aplikasi…</p>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <p class="footer-title">Jadwal Kereta - Muhammad Najiyullah (22670124)</p>
+      <div class="footer-links">
+        <span>Tugas Akhir Praktikum Teknologi Web Service (TWS) R7A · API PHP 8.2 + MySQL + SPA vanilla</span>
+        <a href="/docs/">Dokumentasi API</a>
+      </div>
+    </div>
+  </footer>
+
+  <nav class="bottom-nav" aria-label="Navigasi bawah">
+    <a class="bottom-nav-item" data-nav="home" href="#/">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M3 10.5 12 3l9 7.5"></path>
+        <path d="M5 9.5V21h14V9.5"></path>
+        <path d="M9.5 21v-6h5v6"></path>
+      </svg>
+      <span>Beranda</span>
+    </a>
+    <a class="bottom-nav-item" data-nav="kereta" href="#/kereta">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <rect x="5" y="3" width="14" height="14" rx="3"></rect>
+        <path d="M5 11h14M8 21l2-4M16 21l-2-4M8.5 7.5h.01M15.5 7.5h.01"></path>
+      </svg>
+      <span>Jadwal</span>
+    </a>
+    <a class="bottom-nav-item" data-nav="pesanan" href="#/pemesanan">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M3 9V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3a3 3 0 0 0 0 6v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a3 3 0 0 0 0-6Z"></path>
+        <path d="M13 5v2M13 11v2M13 17v2"></path>
+      </svg>
+      <span>Pesanan</span>
+    </a>
+    <button class="bottom-nav-item" data-nav="akun" type="button" data-account-open aria-haspopup="dialog" aria-controls="account-sheet">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+        <path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z"></path>
+      </svg>
+      <span>Akun</span>
+    </button>
+  </nav>
+
+  <script type="module" src="./js/main.js?v=20261226"></script>
+</body>
+</html>

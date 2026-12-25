@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dokumentasi API - Jadwal Kereta</title>
+  <link rel="icon" href="./swagger-ui/favicon-32x32.png">
+  <link rel="stylesheet" href="./swagger-ui/swagger-ui.css">
+  <style>
+    body { margin: 0; background: #f5f7fb; }
+    .docs-header {
+      padding: 12px 20px;
+      background: #12355b;
+      color: #fff;
+      font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    .docs-header a { color: #9fd3ff; }
+    .swagger-ui .topbar { display: none; }
+  </style>
+</head>
+<body>
+  <div class="docs-header">
+    <strong>Jadwal Kereta API</strong> - Muhammad Najiyullah (22670124) ·
+    <a href="/app/">Buka client</a> · Tugas Teknologi Web Service R7A
+  </div>
+  <div id="swagger-ui"></div>
+
+  <!-- Aset Swagger UI di-vendor lokal agar dokumentasi tetap jalan offline. -->
+  <script src="./swagger-ui/swagger-ui-bundle.js"></script>
+  <script src="./swagger-ui/swagger-ui-standalone-preset.js"></script>
+  <script>
+    window.onload = function () {
+      window.ui = SwaggerUIBundle({
+        url: './openapi.yaml',
+        dom_id: '#swagger-ui',
+        deepLinking: true,
+        presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
+        layout: 'StandaloneLayout',
+        validatorUrl: null,
+        tryItOutEnabled: true
+      });
+    };
+  </script>
+</body>
+</html>

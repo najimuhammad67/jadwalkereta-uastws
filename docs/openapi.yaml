@@ -1,0 +1,2306 @@
+swagger: '2.0'
+info:
+  title: API Jadwal Kereta
+  version: 1.0.0
+  description: |
+    Spesifikasi **Swagger 2.0 (OAS 2.0)**. Semua endpoint menerima dan mengembalikan `application/json`.
+
+    API untuk informasi & pemesanan tiket kereta (objek `/kereta`) dengan resource kedua
+    `/pemesanan`. Dibangun dengan PHP 8.2 + PDO tanpa framework.
+
+    **Pemilik:** Muhammad Najiyullah (NIM 22670124) - Tugas Akhir Teknologi Web Service, R7A.
+
+    ## Autentikasi
+    Login menghasilkan JWT HS256 (masa berlaku dari `JWT_TTL`, maksimal 1 jam).
+    Kirim token pada header `Authorization: Bearer <token>`. Role selalu dibaca ulang dari
+    database, sehingga perubahan role langsung berlaku untuk token yang sudah terbit.
+
+    ## Matriks akses
+
+    | Endpoint | admin | petugas | penumpang | publik |
+    |---|---|---|---|---|
+    | `POST /auth/register` | ya | ya | ya | ya |
+    | `POST /auth/login` | ya | ya | ya | ya |
+    | `GET /auth/me` | ya | ya | ya | - |
+    | `GET /users` | ya | - | - | - |
+    | `PATCH /users/{id}/role` | ya | - | - | - |
+    | `GET /kereta` | ya | ya | ya | ya |
+    | `GET /kereta/{id}` | ya | ya | ya | ya |
+    | `POST /kereta` | ya | ya | - | - |
+    | `PUT /kereta/{id}` | ya | ya | - | - |
+    | `DELETE /kereta/{id}` | ya | - | - | - |
+    | `GET /kereta/{id}/cuaca` | ya | ya | ya | ya |
+    | `GET /hari-libur` | ya | ya | ya | ya |
+    | `GET /pemesanan` | semua data | semua data | hanya miliknya | - |
+    | `GET /pemesanan/{id}` | semua data | semua data | hanya miliknya | - |
+    | `POST /pemesanan` | - | - | ya | - |
+    | `PATCH /pemesanan/{id}` | ubah status | transisi status terbatas | edit miliknya saat `menunggu` / batalkan | - |
+    | `DELETE /pemesanan/{id}` | ya | - | miliknya & `dibatalkan` | - |
+    | `GET /logs` | ya | - | - | - |
+
+    ## Aturan kepemilikan & status pemesanan
+
+    - Penumpang hanya dapat melihat pemesanan miliknya. Mengakses milik orang lain → `403`.
+    - Penumpang dapat mengubah `jumlah_penumpang`, `tanggal_keberangkatan`, `catatan`, atau
+      mengubah status menjadi `dibatalkan` selama status masih `menunggu`.
+    - Pemesanan `dikonfirmasi` tidak dapat diubah penumpang (`409`).
+    - Petugas: `menunggu → dikonfirmasi`, `menunggu → dibatalkan`, `dikonfirmasi → dibatalkan`.
+    - Admin: bebas mengubah status ke `menunggu`, `dikonfirmasi`, atau `dibatalkan`.
+    - Penumpang hanya dapat menghapus pemesanan miliknya yang sudah `dibatalkan`.
+    - Kapasitas kursi = `kereta.kapasitas − SUM(jumlah_penumpang)` pada tanggal yang sama
+      (status selain `dibatalkan`), dicek di dalam transaksi `SELECT ... FOR UPDATE`.
+
+    ## Format umum
+    - Respons sukses: `{ "status": "sukses", "data": ... }` (+ `meta` untuk daftar).
+    - Respons gagal: `{ "status": "gagal", "kode": 422, "pesan": "...", "errors": {...} }`.
+    - Waktu: `YYYY-MM-DD HH:MM:SS` (WIB), tanggal `YYYY-MM-DD`, jam `HH:MM`.
+  contact:
+    name: Muhammad Najiyullah (22670124)
+host: localhost:8080
+basePath: /
+schemes:
+  - http
+consumes:
+  - application/json
+produces:
+  - application/json
+tags:
+  - name: Autentikasi
+    description: Registrasi, login (rate limited), dan profil dari token.
+  - name: Pengguna
+    description: Manajemen pengguna dan role (admin).
+  - name: Kereta
+    description: CRUD objek /kereta (objek UTS yang dipertahankan).
+  - name: Pemesanan
+    description: Resource kedua /pemesanan dengan relasi FK ke users dan kereta.
+  - name: Pihak Ketiga
+    description: Cuaca (Open-Meteo) dan hari libur nasional (Nager.Date), dipanggil dari server.
+  - name: Log
+    description: Jejak request API dan panggilan pihak ketiga (admin).
+paths:
+  /auth/register:
+    post:
+      tags:
+        - Autentikasi
+      summary: Daftar akun baru
+      description: |
+        Akses: publik. Role akun baru **selalu** `penumpang`; field `role` atau `is_admin`
+        di body diabaikan total. Password disimpan sebagai hash bcrypt.
+      operationId: register
+      security: []
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            properties:
+              nama:
+                type: string
+                minLength: 2
+                maxLength: 100
+              username:
+                type: string
+                pattern: ^[A-Za-z0-9]{4,30}$
+              email:
+                type: string
+                format: email
+                maxLength: 150
+              password:
+                type: string
+                format: password
+                minLength: 8
+                maxLength: 72
+            example:
+              nama: Budi Santoso
+              username: budi01
+              email: budi@example.com
+              password: rahasia123
+          x-example:
+            nama: Budi Santoso
+            username: budi01
+            email: budi@example.com
+            password: rahasia123
+      responses:
+        '201':
+          description: Akun berhasil dibuat (tanpa password).
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                $ref: '#/definitions/User'
+          examples:
+            application/json:
+              status: sukses
+              data:
+                id: 5
+                nama: Budi Santoso
+                username: budi01
+                email: budi@example.com
+                role: penumpang
+                created_at: '2026-12-21 10:00:00'
+        '400':
+          description: Body JSON tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 400
+              pesan: Body JSON tidak valid.
+        '409':
+          description: Username atau email sudah digunakan.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 409
+              pesan: Username sudah digunakan.
+              errors:
+                username:
+                  - Username sudah digunakan.
+        '422':
+          description: Validasi field gagal.
+          schema:
+            $ref: '#/definitions/ValidationError'
+          examples:
+            application/json:
+              status: gagal
+              kode: 422
+              pesan: Validasi gagal
+              errors:
+                email:
+                  - Format email tidak valid.
+                password:
+                  - Password minimal 8 karakter.
+  /auth/login:
+    post:
+      tags:
+        - Autentikasi
+      summary: Masuk dan dapatkan token JWT
+      description: |
+        Akses: publik, **rate limited**. `username` boleh berisi username atau email.
+        Maksimal `LOGIN_MAX_ATTEMPTS` (5) kegagalan per kombinasi IP + username dalam
+        `LOGIN_WINDOW_MINUTES` (15) menit. Pesan gagal selalu seragam.
+      operationId: login
+      security: []
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            properties:
+              username:
+                type: string
+                description: Username atau email.
+              password:
+                type: string
+                format: password
+            example:
+              username: budi01
+              password: rahasia123
+          x-example:
+            username: budi01
+            password: rahasia123
+      responses:
+        '200':
+          description: Login berhasil.
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                type: object
+                properties:
+                  token:
+                    type: string
+                  token_type:
+                    type: string
+                    enum:
+                      - Bearer
+                  expires_in:
+                    type: integer
+                    example: 3600
+                  user:
+                    $ref: '#/definitions/UserRingkasPlus'
+          examples:
+            application/json:
+              status: sukses
+              data:
+                token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI1In0.contoh
+                token_type: Bearer
+                expires_in: 3600
+                user:
+                  id: 5
+                  nama: Budi Santoso
+                  username: budi01
+                  email: budi@example.com
+                  role: penumpang
+        '400':
+          description: Body JSON tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 400
+              pesan: Body JSON tidak valid.
+        '401':
+          description: Kredensial salah (pesan seragam untuk semua kasus).
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 401
+              pesan: Username/email atau password salah.
+        '422':
+          description: Field wajib tidak lengkap.
+          schema:
+            $ref: '#/definitions/ValidationError'
+          examples:
+            application/json:
+              status: gagal
+              kode: 422
+              pesan: Validasi gagal
+              errors:
+                username:
+                  - Username/email wajib diisi.
+        '429':
+          description: Terlalu banyak percobaan login. Header `Retry-After` berisi detik.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 429
+              pesan: Terlalu banyak percobaan login. Coba lagi dalam 12 menit.
+          headers:
+            Retry-After:
+              description: Detik sampai percobaan berikutnya diizinkan.
+              type: integer
+              x-example: 720
+  /auth/me:
+    get:
+      tags:
+        - Autentikasi
+      summary: Profil pengguna dari token
+      description: 'Akses: semua role yang sudah login. Role diambil dari database.'
+      operationId: me
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Data pengguna yang sedang login.
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                $ref: '#/definitions/User'
+          examples:
+            application/json:
+              status: sukses
+              data:
+                id: 3
+                nama: Penumpang Uji
+                username: penumpang
+                email: penumpang@jadwalkereta.test
+                role: penumpang
+                created_at: '2026-12-20 09:00:00'
+        '401':
+          description: Token tidak ada, rusak, atau kedaluwarsa.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 401
+              pesan: 'Token tidak ditemukan. Sertakan header Authorization: Bearer <token>.'
+  /users:
+    get:
+      tags:
+        - Pengguna
+      summary: Daftar pengguna
+      description: 'Akses: **admin**. Tanpa password. Mendukung paginasi, pencarian, filter role, dan sort.'
+      operationId: listUsers
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/parameters/Page'
+        - $ref: '#/parameters/Limit'
+        - $ref: '#/parameters/Q'
+        - name: role
+          in: query
+          required: false
+          type: string
+          enum:
+            - admin
+            - petugas
+            - penumpang
+        - name: sort
+          in: query
+          description: 'Whitelist: `id`, `nama`, `username`, `role`, `created_at`. Default `id:asc`.'
+          required: false
+          type: string
+          default: id:asc
+      responses:
+        '200':
+          description: Daftar pengguna.
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                type: array
+                items:
+                  $ref: '#/definitions/User'
+              meta:
+                $ref: '#/definitions/Meta'
+          examples:
+            application/json:
+              status: sukses
+              data:
+                - id: 4
+                  nama: Rina Kartika
+                  username: rina
+                  email: rina@example.com
+                  role: penumpang
+                  created_at: '2026-12-20 09:00:00'
+              meta:
+                page: 1
+                limit: 10
+                total: 4
+                total_halaman: 1
+        '400':
+          description: Query string tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 400
+              pesan: Parameter sort tidak valid.
+        '401':
+          description: Token tidak ada atau tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 401
+              pesan: Token tidak valid atau sudah kedaluwarsa.
+        '403':
+          description: Token sah tetapi bukan admin.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 403
+              pesan: Anda tidak memiliki akses ke resource ini.
+  /users/{id}/role:
+    patch:
+      tags:
+        - Pengguna
+      summary: Ubah role pengguna
+      description: |
+        Akses: **admin**. Admin tidak dapat mengubah role akunnya sendiri (`422`).
+        Role baru langsung berlaku pada pengecekan request berikutnya.
+      operationId: updateUserRole
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/parameters/Id'
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            properties:
+              role:
+                type: string
+                enum:
+                  - admin
+                  - petugas
+                  - penumpang
+            example:
+              role: petugas
+          x-example:
+            role: petugas
+      responses:
+        '200':
+          description: Role berhasil diubah.
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                $ref: '#/definitions/User'
+          examples:
+            application/json:
+              status: sukses
+              data:
+                id: 4
+                nama: Rina Kartika
+                username: rina
+                email: rina@example.com
+                role: petugas
+                created_at: '2026-12-20 09:00:00'
+        '400':
+          description: Body JSON tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 400
+              pesan: Body JSON tidak valid.
+        '401':
+          description: Token tidak ada atau tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 401
+              pesan: 'Token tidak ditemukan. Sertakan header Authorization: Bearer <token>.'
+        '403':
+          description: Bukan admin.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 403
+              pesan: Anda tidak memiliki akses ke resource ini.
+        '404':
+          description: Pengguna tidak ditemukan.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 404
+              pesan: Pengguna tidak ditemukan.
+        '422':
+          description: Role tidak valid atau admin mencoba mengubah role akunnya sendiri.
+          schema:
+            $ref: '#/definitions/ValidationError'
+          examples:
+            application/json:
+              status: gagal
+              kode: 422
+              pesan: Validasi gagal
+              errors:
+                role:
+                  - 'Role harus salah satu dari: admin, petugas, penumpang.'
+          x-examples:
+            roleTidakValid:
+              value:
+                status: gagal
+                kode: 422
+                pesan: Validasi gagal
+                errors:
+                  role:
+                    - 'Role harus salah satu dari: admin, petugas, penumpang.'
+            roleSendiri:
+              value:
+                status: gagal
+                kode: 422
+                pesan: Admin tidak dapat mengubah role akunnya sendiri.
+  /kereta:
+    get:
+      tags:
+        - Kereta
+      summary: Daftar kereta
+      description: |
+        Akses: publik. Pencarian `q` mencakup `kode_kereta`, `nama_kereta`, `stasiun_asal`,
+        `stasiun_tujuan`, dan `kota_tujuan`. Default sort `nama_kereta:asc`.
+      operationId: listKereta
+      security: []
+      parameters:
+        - $ref: '#/parameters/Page'
+        - $ref: '#/parameters/Limit'
+        - $ref: '#/parameters/Q'
+        - name: kelas
+          in: query
+          required: false
+          type: string
+          enum:
+            - Ekonomi
+            - Bisnis
+            - Eksekutif
+        - name: sort
+          in: query
+          description: 'Whitelist: `id`, `kode_kereta`, `nama_kereta`, `kelas`, `harga`, `jam_berangkat`, `kapasitas`.'
+          required: false
+          type: string
+          default: nama_kereta:asc
+      responses:
+        '200':
+          description: Daftar kereta.
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                type: array
+                items:
+                  $ref: '#/definitions/Kereta'
+              meta:
+                $ref: '#/definitions/Meta'
+          examples:
+            application/json:
+              status: sukses
+              data:
+                - id: 2
+                  kode_kereta: TKS-01
+                  nama_kereta: Taksaka
+                  kelas: Eksekutif
+                  stasiun_asal: Gambir
+                  stasiun_tujuan: Yogyakarta
+                  kota_tujuan: Yogyakarta
+                  lat_tujuan: -7.7956
+                  lon_tujuan: 110.3695
+                  jam_berangkat: '09:00'
+                  jam_tiba: '16:00'
+                  harga: 520000
+                  kapasitas: 350
+                  created_at: '2026-12-20 09:00:00'
+                  updated_at: '2026-12-20 09:00:00'
+              meta:
+                page: 1
+                limit: 10
+                total: 6
+                total_halaman: 1
+        '400':
+          description: Query string tidak valid (page/limit/sort/kelas).
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 400
+              pesan: Parameter sort tidak valid.
+    post:
+      tags:
+        - Kereta
+      summary: Tambah kereta
+      description: 'Akses: **admin, petugas**. `kode_kereta` harus unik.'
+      operationId: createKereta
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/KeretaInput'
+          x-example:
+            kode_kereta: TKS-01
+            nama_kereta: Taksaka
+            kelas: Eksekutif
+            stasiun_asal: Gambir
+            stasiun_tujuan: Yogyakarta
+            kota_tujuan: Yogyakarta
+            lat_tujuan: -7.7956
+            lon_tujuan: 110.3695
+            jam_berangkat: '09:00'
+            jam_tiba: '16:00'
+            harga: 520000
+            kapasitas: 350
+      responses:
+        '201':
+          description: Kereta berhasil dibuat.
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                $ref: '#/definitions/Kereta'
+          examples:
+            application/json:
+              status: sukses
+              data:
+                id: 7
+                kode_kereta: TST-01
+                nama_kereta: Kereta Uji
+                kelas: Bisnis
+                stasiun_asal: Gambir
+                stasiun_tujuan: Bandung
+                kota_tujuan: Bandung
+                lat_tujuan: -6.9147
+                lon_tujuan: 107.6098
+                jam_berangkat: '10:00'
+                jam_tiba: '13:00'
+                harga: 200000
+                kapasitas: 100
+                created_at: '2026-12-21 10:00:00'
+                updated_at: '2026-12-21 10:00:00'
+        '400':
+          description: Body JSON tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 400
+              pesan: Body JSON tidak valid.
+        '401':
+          description: Token tidak ada atau tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 401
+              pesan: 'Token tidak ditemukan. Sertakan header Authorization: Bearer <token>.'
+        '403':
+          description: Bukan admin/petugas (mis. penumpang).
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 403
+              pesan: Anda tidak memiliki akses ke resource ini.
+        '409':
+          description: Kode kereta sudah dipakai.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 409
+              pesan: Kode kereta sudah digunakan.
+              errors:
+                kode_kereta:
+                  - Kode kereta sudah digunakan.
+        '422':
+          description: Validasi field gagal.
+          schema:
+            $ref: '#/definitions/ValidationError'
+          examples:
+            application/json:
+              status: gagal
+              kode: 422
+              pesan: Validasi gagal
+              errors:
+                kode_kereta:
+                  - Format kode kereta tidak valid.
+                harga:
+                  - Harga minimal 1000.
+                stasiun_tujuan:
+                  - Stasiun tujuan tidak boleh sama dengan stasiun asal.
+  /kereta/{id}:
+    get:
+      tags:
+        - Kereta
+      summary: Detail kereta
+      description: 'Akses: publik.'
+      operationId: showKereta
+      security: []
+      parameters:
+        - $ref: '#/parameters/Id'
+      responses:
+        '200':
+          description: Detail kereta.
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                $ref: '#/definitions/Kereta'
+          examples:
+            application/json:
+              status: sukses
+              data:
+                id: 2
+                kode_kereta: TKS-01
+                nama_kereta: Taksaka
+                kelas: Eksekutif
+                stasiun_asal: Gambir
+                stasiun_tujuan: Yogyakarta
+                kota_tujuan: Yogyakarta
+                lat_tujuan: -7.7956
+                lon_tujuan: 110.3695
+                jam_berangkat: '09:00'
+                jam_tiba: '16:00'
+                harga: 520000
+                kapasitas: 350
+                created_at: '2026-12-20 09:00:00'
+                updated_at: '2026-12-20 09:00:00'
+        '404':
+          description: Kereta tidak ditemukan.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 404
+              pesan: Kereta tidak ditemukan.
+    put:
+      tags:
+        - Kereta
+      summary: Ubah kereta
+      description: 'Akses: **admin, petugas**. Validasi sama dengan create; kode boleh milik sendiri.'
+      operationId: updateKereta
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/parameters/Id'
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: '#/definitions/KeretaInput'
+          x-example:
+            kode_kereta: TKS-01
+            nama_kereta: Taksaka
+            kelas: Eksekutif
+            stasiun_asal: Gambir
+            stasiun_tujuan: Yogyakarta
+            kota_tujuan: Yogyakarta
+            lat_tujuan: -7.7956
+            lon_tujuan: 110.3695
+            jam_berangkat: '09:00'
+            jam_tiba: '16:00'
+            harga: 550000
+            kapasitas: 350
+      responses:
+        '200':
+          description: Kereta berhasil diubah.
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                $ref: '#/definitions/Kereta'
+          examples:
+            application/json:
+              status: sukses
+              data:
+                id: 2
+                kode_kereta: TKS-01
+                nama_kereta: Taksaka
+                kelas: Eksekutif
+                stasiun_asal: Gambir
+                stasiun_tujuan: Yogyakarta
+                kota_tujuan: Yogyakarta
+                lat_tujuan: -7.7956
+                lon_tujuan: 110.3695
+                jam_berangkat: '09:00'
+                jam_tiba: '16:00'
+                harga: 550000
+                kapasitas: 350
+                created_at: '2026-12-20 09:00:00'
+                updated_at: '2026-12-21 10:00:00'
+        '400':
+          description: Body JSON tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 400
+              pesan: Body JSON tidak valid.
+        '401':
+          description: Token tidak ada atau tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 401
+              pesan: Token tidak valid atau sudah kedaluwarsa.
+        '403':
+          description: Bukan admin/petugas.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 403
+              pesan: Anda tidak memiliki akses ke resource ini.
+        '404':
+          description: Kereta tidak ditemukan.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 404
+              pesan: Kereta tidak ditemukan.
+        '409':
+          description: Kode kereta sudah dipakai kereta lain.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 409
+              pesan: Kode kereta sudah digunakan.
+              errors:
+                kode_kereta:
+                  - Kode kereta sudah digunakan.
+        '422':
+          description: Validasi field gagal.
+          schema:
+            $ref: '#/definitions/ValidationError'
+          examples:
+            application/json:
+              status: gagal
+              kode: 422
+              pesan: Validasi gagal
+              errors:
+                kapasitas:
+                  - Kapasitas maksimal 1000.
+    delete:
+      tags:
+        - Kereta
+      summary: Hapus kereta
+      description: |
+        Akses: **admin**. Kereta yang masih memiliki pemesanan (status apa pun) tidak dapat
+        dihapus → `409`.
+      operationId: deleteKereta
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/parameters/Id'
+      responses:
+        '200':
+          description: Kereta berhasil dihapus.
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                type: object
+                properties:
+                  id:
+                    type: integer
+          examples:
+            application/json:
+              status: sukses
+              data:
+                id: 7
+        '401':
+          description: Token tidak ada atau tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 401
+              pesan: 'Token tidak ditemukan. Sertakan header Authorization: Bearer <token>.'
+        '403':
+          description: Bukan admin (termasuk petugas).
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 403
+              pesan: Anda tidak memiliki akses ke resource ini.
+        '404':
+          description: Kereta tidak ditemukan.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 404
+              pesan: Kereta tidak ditemukan.
+        '409':
+          description: Kereta masih memiliki pemesanan.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 409
+              pesan: Kereta tidak dapat dihapus karena masih memiliki pemesanan.
+  /kereta/{id}/cuaca:
+    get:
+      tags:
+        - Pihak Ketiga
+      summary: Cuaca kota tujuan kereta
+      description: |
+        Akses: publik. Server memanggil Open-Meteo memakai koordinat `lat_tujuan`/`lon_tujuan`.
+        Hasil di-cache dengan key `cuaca:{kereta_id}` selama `EXTERNAL_CACHE_TTL` (1800 detik).
+        Bila layanan gagal: pakai cache lama dengan `peringatan`, atau `503` bila tidak ada cache.
+      operationId: getCuacaKereta
+      security: []
+      parameters:
+        - $ref: '#/parameters/Id'
+      responses:
+        '200':
+          description: Data cuaca (live atau dari cache).
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                $ref: '#/definitions/Cuaca'
+          examples:
+            application/json:
+              status: sukses
+              data:
+                kereta:
+                  id: 2
+                  kode_kereta: TKS-01
+                  nama_kereta: Taksaka
+                  kota_tujuan: Yogyakarta
+                lokasi:
+                  kota: Yogyakarta
+                  latitude: -7.7956
+                  longitude: 110.3695
+                cuaca:
+                  suhu_c: 29.4
+                  terasa_c: 31.1
+                  kelembapan_persen: 78
+                  kecepatan_angin_kmh: 12.3
+                  curah_hujan_mm: 0
+                  kode_cuaca: 3
+                  kondisi: Berawan
+                  waktu_lokal: 2026-12-21T14:00
+                sumber:
+                  nama: Open-Meteo
+                  url: https://open-meteo.com
+                  lisensi: CC BY 4.0
+                diambil_dari: live
+        '404':
+          description: Kereta tidak ditemukan.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 404
+              pesan: Kereta tidak ditemukan.
+        '503':
+          description: Layanan cuaca gagal dan tidak ada cache.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 503
+              pesan: Layanan cuaca sedang tidak tersedia. Silakan coba beberapa saat lagi.
+  /hari-libur:
+    get:
+      tags:
+        - Pihak Ketiga
+      summary: Hari libur nasional Indonesia
+      description: |
+        Akses: publik. Server memanggil Nager.Date (`/PublicHolidays/{tahun}/ID`).
+        Cache key `hari_libur:{tahun}` selama 86400 detik. Bila gagal: cache lama atau `503`.
+        `tahun` wajib bilangan bulat 2020–2035; selain itu `422`.
+      operationId: getHariLibur
+      security: []
+      parameters:
+        - name: tahun
+          in: query
+          description: Tahun kalender (2020–2035).
+          required: true
+          type: integer
+          minimum: 2020
+          maximum: 2035
+          x-example: 2027
+      responses:
+        '200':
+          description: Daftar hari libur (live atau cache).
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                $ref: '#/definitions/HariLibur'
+          examples:
+            application/json:
+              status: sukses
+              data:
+                tahun: 2027
+                jumlah: 1
+                hari_libur:
+                  - tanggal: '2027-01-01'
+                    nama: Tahun Baru Masehi
+                    nama_inggris: New Year's Day
+                    jenis:
+                      - Public
+                sumber:
+                  nama: Nager.Date
+                  url: https://date.nager.at
+                diambil_dari: live
+        '422':
+          description: Parameter tahun tidak ada atau di luar 2020–2035.
+          schema:
+            $ref: '#/definitions/ValidationError'
+          examples:
+            application/json:
+              status: gagal
+              kode: 422
+              pesan: Validasi gagal
+              errors:
+                tahun:
+                  - Tahun harus antara 2020 dan 2035.
+        '503':
+          description: Layanan hari libur gagal dan tidak ada cache.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 503
+              pesan: Layanan hari libur sedang tidak tersedia. Silakan coba beberapa saat lagi.
+  /pemesanan:
+    get:
+      tags:
+        - Pemesanan
+      summary: Daftar pemesanan
+      description: |
+        Akses: semua role yang login. **Penumpang** otomatis difilter `user_id = user login`;
+        admin dan petugas melihat semua data. Default sort `created_at:desc`.
+      operationId: listPemesanan
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/parameters/Page'
+        - $ref: '#/parameters/Limit'
+        - $ref: '#/parameters/Q'
+        - name: status
+          in: query
+          required: false
+          type: string
+          enum:
+            - menunggu
+            - dikonfirmasi
+            - dibatalkan
+        - name: kereta_id
+          in: query
+          required: false
+          type: integer
+          minimum: 1
+        - name: sort
+          in: query
+          description: 'Whitelist: `id`, `tanggal_keberangkatan`, `status`, `total_harga`, `created_at`.'
+          required: false
+          type: string
+          default: created_at:desc
+      responses:
+        '200':
+          description: Daftar pemesanan.
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                type: array
+                items:
+                  $ref: '#/definitions/Pemesanan'
+              meta:
+                $ref: '#/definitions/Meta'
+          examples:
+            application/json:
+              status: sukses
+              data:
+                - id: 7
+                  kode_booking: JR-20261221-A1B2C3
+                  user:
+                    id: 3
+                    username: penumpang
+                    nama: Penumpang Uji
+                  kereta:
+                    id: 2
+                    kode_kereta: TKS-01
+                    nama_kereta: Taksaka
+                    kelas: Eksekutif
+                    stasiun_asal: Gambir
+                    stasiun_tujuan: Yogyakarta
+                    jam_berangkat: '09:00'
+                    jam_tiba: '16:00'
+                    harga: 520000
+                  tanggal_keberangkatan: '2027-01-05'
+                  jumlah_penumpang: 2
+                  total_harga: 1040000
+                  status: menunggu
+                  catatan: Dekat jendela
+                  info_hari_libur: null
+                  created_at: '2026-12-21 10:15:00'
+                  updated_at: '2026-12-21 10:15:00'
+              meta:
+                page: 1
+                limit: 10
+                total: 1
+                total_halaman: 1
+        '400':
+          description: Query string tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 400
+              pesan: Parameter status tidak valid.
+        '401':
+          description: Token tidak ada atau tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 401
+              pesan: 'Token tidak ditemukan. Sertakan header Authorization: Bearer <token>.'
+    post:
+      tags:
+        - Pemesanan
+      summary: Buat pemesanan
+      description: |
+        Akses: **penumpang**. `user_id`, `total_harga`, `status`, dan `kode_booking` selalu
+        ditentukan server. Kapasitas dicek dalam transaksi (`SELECT ... FOR UPDATE`).
+        Tanggal harus hari ini s.d. hari ini + 90 hari. Respons menyertakan `info_hari_libur`https://m.tiketkai.com/home
+        (null bila API hari libur gagal).
+      operationId: createPemesanan
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            properties:
+              kereta_id:
+                type: integer
+              tanggal_keberangkatan:
+                type: string
+                format: date
+              jumlah_penumpang:
+                type: integer
+                minimum: 1
+                maximum: 4
+              catatan:
+                type: string
+                x-nullable: true
+                maxLength: 255
+            example:
+              kereta_id: 2
+              tanggal_keberangkatan: '2027-01-05'
+              jumlah_penumpang: 2
+              catatan: Dekat jendela
+          x-example:
+            kereta_id: 2
+            tanggal_keberangkatan: '2027-01-05'
+            jumlah_penumpang: 2
+            catatan: Dekat jendela
+      responses:
+        '201':
+          description: Pemesanan berhasil dibuat.
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                $ref: '#/definitions/Pemesanan'
+          examples:
+            application/json:
+              status: sukses
+              data:
+                id: 7
+                kode_booking: JR-20261221-A1B2C3
+                user:
+                  id: 3
+                  username: penumpang
+                  nama: Penumpang Uji
+                kereta:
+                  id: 2
+                  kode_kereta: TKS-01
+                  nama_kereta: Taksaka
+                  kelas: Eksekutif
+                  stasiun_asal: Gambir
+                  stasiun_tujuan: Yogyakarta
+                  jam_berangkat: '09:00'
+                  jam_tiba: '16:00'
+                  harga: 520000
+                tanggal_keberangkatan: '2027-01-05'
+                jumlah_penumpang: 2
+                total_harga: 1040000
+                status: menunggu
+                catatan: Dekat jendela
+                info_hari_libur: null
+                created_at: '2026-12-21 10:15:00'
+                updated_at: '2026-12-21 10:15:00'
+        '400':
+          description: Body JSON tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 400
+              pesan: Body JSON tidak valid.
+        '401':
+          description: Token tidak ada atau tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 401
+              pesan: 'Token tidak ditemukan. Sertakan header Authorization: Bearer <token>.'
+        '403':
+          description: Bukan penumpang (admin/petugas).
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 403
+              pesan: Anda tidak memiliki akses ke resource ini.
+        '409':
+          description: Kursi tidak tersedia untuk tanggal tersebut.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 409
+              pesan: 'Kursi tidak tersedia untuk tanggal tersebut. Sisa kursi: 1.'
+        '422':
+          description: Validasi gagal (termasuk kereta tidak ditemukan).
+          schema:
+            $ref: '#/definitions/ValidationError'
+          examples:
+            application/json:
+              status: gagal
+              kode: 422
+              pesan: Validasi gagal
+              errors:
+                tanggal_keberangkatan:
+                  - Tanggal keberangkatan maksimal 90 hari dari hari ini.
+                jumlah_penumpang:
+                  - Jumlah penumpang maksimal 4.
+          x-examples:
+            validasi:
+              value:
+                status: gagal
+                kode: 422
+                pesan: Validasi gagal
+                errors:
+                  tanggal_keberangkatan:
+                    - Tanggal keberangkatan maksimal 90 hari dari hari ini.
+                  jumlah_penumpang:
+                    - Jumlah penumpang maksimal 4.
+            keretaTidakAda:
+              value:
+                status: gagal
+                kode: 422
+                pesan: Kereta tidak ditemukan.
+                errors:
+                  kereta_id:
+                    - Kereta tidak ditemukan.
+  /pemesanan/{id}:
+    get:
+      tags:
+        - Pemesanan
+      summary: Detail pemesanan
+      description: |
+        Akses: semua role yang login. Penumpang hanya boleh mengakses miliknya; milik orang
+        lain → `403`.
+      operationId: showPemesanan
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/parameters/Id'
+      responses:
+        '200':
+          description: Detail pemesanan.
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                $ref: '#/definitions/Pemesanan'
+          examples:
+            application/json:
+              status: sukses
+              data:
+                id: 1
+                kode_booking: JR-20261220-A1B2C3
+                user:
+                  id: 3
+                  username: penumpang
+                  nama: Penumpang Uji
+                kereta:
+                  id: 2
+                  kode_kereta: TKS-01
+                  nama_kereta: Taksaka
+                  kelas: Eksekutif
+                  stasiun_asal: Gambir
+                  stasiun_tujuan: Yogyakarta
+                  jam_berangkat: '09:00'
+                  jam_tiba: '16:00'
+                  harga: 520000
+                tanggal_keberangkatan: '2027-01-05'
+                jumlah_penumpang: 2
+                total_harga: 1040000
+                status: menunggu
+                catatan: Dekat jendela
+                info_hari_libur: null
+                created_at: '2026-12-20 09:00:00'
+                updated_at: '2026-12-20 09:00:00'
+        '401':
+          description: Token tidak ada atau tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 401
+              pesan: Token tidak valid atau sudah kedaluwarsa.
+        '403':
+          description: Penumpang mencoba mengakses pemesanan milik pengguna lain.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 403
+              pesan: Anda tidak berhak mengakses pemesanan milik pengguna lain.
+        '404':
+          description: Pemesanan tidak ditemukan.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 404
+              pesan: Pemesanan tidak ditemukan.
+    patch:
+      tags:
+        - Pemesanan
+      summary: Ubah status / data pemesanan
+      description: |
+        Aturan per pelaku:
+
+        | Pelaku | Yang boleh dilakukan |
+        |---|---|
+        | admin | ubah `status` ke `menunggu`, `dikonfirmasi`, atau `dibatalkan` |
+        | petugas | `menunggu → dikonfirmasi`; `menunggu`/`dikonfirmasi → dibatalkan` |
+        | penumpang (pemilik) | selama `menunggu`: ubah `jumlah_penumpang`, `tanggal_keberangkatan`, `catatan`; atau set `status = dibatalkan` |
+
+        Transisi tidak sah → `422`. Pemesanan `dikonfirmasi` tidak dapat diubah penumpang → `409`.
+        Perubahan jumlah/tanggal mengulang validasi & cek kapasitas dalam transaksi lalu
+        menghitung ulang `total_harga`.
+      operationId: updatePemesanan
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/parameters/Id'
+        - name: body
+          in: body
+          required: true
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - menunggu
+                  - dikonfirmasi
+                  - dibatalkan
+              jumlah_penumpang:
+                type: integer
+                minimum: 1
+                maximum: 4
+              tanggal_keberangkatan:
+                type: string
+                format: date
+              catatan:
+                type: string
+                x-nullable: true
+                maxLength: 255
+            example:
+              jumlah_penumpang: 3
+              catatan: Dekat jendela
+          x-example:
+            jumlah_penumpang: 3
+            catatan: Dekat jendela
+          x-examples:
+            penumpangEdit:
+              summary: Penumpang mengubah data saat menunggu
+              value:
+                jumlah_penumpang: 3
+                catatan: Dekat jendela
+            penumpangBatal:
+              summary: Penumpang membatalkan
+              value:
+                status: dibatalkan
+            petugasKonfirmasi:
+              summary: Petugas mengonfirmasi
+              value:
+                status: dikonfirmasi
+            adminUbahStatus:
+              summary: Admin mengubah status
+              value:
+                status: menunggu
+          description: |-
+            Contoh body (penumpangEdit dipakai sebagai contoh utama):
+            - Penumpang mengubah data saat menunggu: `{"jumlah_penumpang":3,"catatan":"Dekat jendela"}`
+            - Penumpang membatalkan: `{"status":"dibatalkan"}`
+            - Petugas mengonfirmasi: `{"status":"dikonfirmasi"}`
+            - Admin mengubah status: `{"status":"menunggu"}`
+      responses:
+        '200':
+          description: Pemesanan berhasil diubah.
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                $ref: '#/definitions/Pemesanan'
+          examples:
+            application/json:
+              status: sukses
+              data:
+                id: 7
+                kode_booking: JR-20261221-A1B2C3
+                user:
+                  id: 3
+                  username: penumpang
+                  nama: Penumpang Uji
+                kereta:
+                  id: 2
+                  kode_kereta: TKS-01
+                  nama_kereta: Taksaka
+                  kelas: Eksekutif
+                  stasiun_asal: Gambir
+                  stasiun_tujuan: Yogyakarta
+                  jam_berangkat: '09:00'
+                  jam_tiba: '16:00'
+                  harga: 520000
+                tanggal_keberangkatan: '2027-01-05'
+                jumlah_penumpang: 2
+                total_harga: 1040000
+                status: dikonfirmasi
+                catatan: Dekat jendela
+                info_hari_libur: null
+                created_at: '2026-12-21 10:15:00'
+                updated_at: '2026-12-21 11:00:00'
+        '400':
+          description: Body JSON tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 400
+              pesan: Body JSON tidak valid.
+        '401':
+          description: Token tidak ada atau tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 401
+              pesan: 'Token tidak ditemukan. Sertakan header Authorization: Bearer <token>.'
+        '403':
+          description: Penumpang mencoba mengubah pemesanan milik pengguna lain.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 403
+              pesan: Anda tidak berhak mengakses pemesanan milik pengguna lain.
+        '404':
+          description: Pemesanan tidak ditemukan.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 404
+              pesan: Pemesanan tidak ditemukan.
+        '409':
+          description: Pemesanan sudah dikonfirmasi/dibatalkan, atau kursi tidak tersedia.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 409
+              pesan: Pemesanan yang sudah dikonfirmasi tidak dapat diubah.
+          x-examples:
+            sudahDikonfirmasi:
+              value:
+                status: gagal
+                kode: 409
+                pesan: Pemesanan yang sudah dikonfirmasi tidak dapat diubah.
+            kursiPenuh:
+              value:
+                status: gagal
+                kode: 409
+                pesan: 'Kursi tidak tersedia untuk tanggal tersebut. Sisa kursi: 1.'
+        '422':
+          description: Transisi status tidak sah atau validasi field gagal.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 422
+              pesan: Perubahan status tidak diizinkan.
+          x-examples:
+            transisi:
+              value:
+                status: gagal
+                kode: 422
+                pesan: Perubahan status tidak diizinkan.
+            validasi:
+              value:
+                status: gagal
+                kode: 422
+                pesan: Validasi gagal
+                errors:
+                  jumlah_penumpang:
+                    - Jumlah penumpang maksimal 4.
+    delete:
+      tags:
+        - Pemesanan
+      summary: Hapus pemesanan
+      description: |
+        - **admin**: boleh kapan saja.
+        - **petugas**: selalu `403`.
+        - **penumpang**: hanya miliknya dan hanya jika `status = dibatalkan`
+          (selain itu `409`; milik orang lain `403`).
+      operationId: deletePemesanan
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/parameters/Id'
+      responses:
+        '200':
+          description: Pemesanan berhasil dihapus.
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                type: object
+                properties:
+                  id:
+                    type: integer
+          examples:
+            application/json:
+              status: sukses
+              data:
+                id: 7
+        '401':
+          description: Token tidak ada atau tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 401
+              pesan: Token tidak valid atau sudah kedaluwarsa.
+        '403':
+          description: Petugas, atau penumpang yang bukan pemilik.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 403
+              pesan: Petugas tidak diizinkan menghapus pemesanan.
+          x-examples:
+            petugas:
+              value:
+                status: gagal
+                kode: 403
+                pesan: Petugas tidak diizinkan menghapus pemesanan.
+            bukanPemilik:
+              value:
+                status: gagal
+                kode: 403
+                pesan: Anda tidak berhak menghapus pemesanan milik pengguna lain.
+        '404':
+          description: Pemesanan tidak ditemukan.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 404
+              pesan: Pemesanan tidak ditemukan.
+        '409':
+          description: Penumpang mencoba menghapus pemesanan yang belum dibatalkan.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 409
+              pesan: Pemesanan hanya dapat dihapus setelah berstatus dibatalkan.
+  /logs:
+    get:
+      tags:
+        - Log
+      summary: Daftar log API
+      description: |
+        Akses: **admin**. Menampilkan log request API dan panggilan pihak ketiga. Log tidak
+        pernah menyimpan body, header, password, token, atau query string. Default sort
+        `waktu:desc`.
+      operationId: listLogs
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/parameters/Page'
+        - $ref: '#/parameters/Limit'
+        - name: status
+          in: query
+          description: Filter kode status HTTP (integer).
+          required: false
+          type: integer
+          x-example: 200
+        - name: username
+          in: query
+          description: Pencarian sebagian pada kolom username.
+          required: false
+          type: string
+          x-example: penumpang
+        - name: tipe
+          in: query
+          required: false
+          type: string
+          enum:
+            - request
+            - pihak_ketiga
+        - name: sort
+          in: query
+          description: 'Whitelist: `id`, `waktu`, `status`, `durasi_ms`.'
+          required: false
+          type: string
+          default: waktu:desc
+      responses:
+        '200':
+          description: Daftar log.
+          schema:
+            type: object
+            properties:
+              status:
+                type: string
+                enum:
+                  - sukses
+              data:
+                type: array
+                items:
+                  $ref: '#/definitions/Log'
+              meta:
+                $ref: '#/definitions/Meta'
+          examples:
+            application/json:
+              status: sukses
+              data:
+                - id: 123
+                  waktu: '2026-12-21 10:15:02.431'
+                  tipe: request
+                  method: POST
+                  path: /pemesanan
+                  status: 201
+                  ip: 172.18.0.1
+                  username: penumpang
+                  durasi_ms: 42
+                  keterangan: null
+              meta:
+                page: 1
+                limit: 10
+                total: 1
+                total_halaman: 1
+        '400':
+          description: Query string tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 400
+              pesan: Parameter status tidak valid.
+        '401':
+          description: Token tidak ada atau tidak valid.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 401
+              pesan: 'Token tidak ditemukan. Sertakan header Authorization: Bearer <token>.'
+        '403':
+          description: Bukan admin.
+          schema:
+            $ref: '#/definitions/Error'
+          examples:
+            application/json:
+              status: gagal
+              kode: 403
+              pesan: Anda tidak memiliki akses ke resource ini.
+parameters:
+  Id:
+    name: id
+    in: path
+    description: ID data (bilangan bulat positif).
+    required: true
+    type: integer
+    minimum: 1
+    x-example: 2
+  Page:
+    name: page
+    in: query
+    description: Halaman (mulai 1).
+    required: false
+    type: integer
+    default: 1
+    minimum: 1
+  Limit:
+    name: limit
+    in: query
+    description: Jumlah item per halaman (1–100).
+    required: false
+    type: integer
+    default: 10
+    minimum: 1
+    maximum: 100
+  Q:
+    name: q
+    in: query
+    description: Kata kunci pencarian (sebagian, tidak peka huruf besar/kecil).
+    required: false
+    type: string
+securityDefinitions:
+  bearerAuth:
+    type: apiKey
+    in: header
+    name: Authorization
+    description: 'JWT HS256 dari `POST /auth/login`. Format header: `Bearer <token>`.'
+definitions:
+  User:
+    type: object
+    properties:
+      id:
+        type: integer
+        example: 5
+      nama:
+        type: string
+        example: Budi Santoso
+      username:
+        type: string
+        example: budi01
+      email:
+        type: string
+        format: email
+        example: budi@example.com
+      role:
+        type: string
+        enum:
+          - admin
+          - petugas
+          - penumpang
+      created_at:
+        type: string
+        example: '2026-12-21 10:00:00'
+  UserRingkas:
+    type: object
+    properties:
+      id:
+        type: integer
+        example: 3
+      username:
+        type: string
+        example: penumpang
+      nama:
+        type: string
+        example: Penumpang Uji
+  UserRingkasPlus:
+    type: object
+    properties:
+      id:
+        type: integer
+        example: 5
+      nama:
+        type: string
+        example: Budi Santoso
+      username:
+        type: string
+        example: budi01
+      email:
+        type: string
+        format: email
+        example: budi@example.com
+      role:
+        type: string
+        enum:
+          - admin
+          - petugas
+          - penumpang
+  Kereta:
+    type: object
+    properties:
+      id:
+        type: integer
+        example: 2
+      kode_kereta:
+        type: string
+        example: TKS-01
+      nama_kereta:
+        type: string
+        example: Taksaka
+      kelas:
+        type: string
+        enum:
+          - Ekonomi
+          - Bisnis
+          - Eksekutif
+      stasiun_asal:
+        type: string
+        example: Gambir
+      stasiun_tujuan:
+        type: string
+        example: Yogyakarta
+      kota_tujuan:
+        type: string
+        example: Yogyakarta
+      lat_tujuan:
+        type: number
+        example: -7.7956
+      lon_tujuan:
+        type: number
+        example: 110.3695
+      jam_berangkat:
+        type: string
+        example: '09:00'
+      jam_tiba:
+        type: string
+        example: '16:00'
+      harga:
+        type: integer
+        example: 520000
+      kapasitas:
+        type: integer
+        example: 350
+      created_at:
+        type: string
+        example: '2026-12-20 09:00:00'
+      updated_at:
+        type: string
+        example: '2026-12-20 09:00:00'
+  KeretaInput:
+    type: object
+    properties:
+      kode_kereta:
+        type: string
+        pattern: ^[A-Z0-9-]{3,10}$
+        example: TKS-01
+      nama_kereta:
+        type: string
+        minLength: 3
+        maxLength: 100
+        example: Taksaka
+      kelas:
+        type: string
+        enum:
+          - Ekonomi
+          - Bisnis
+          - Eksekutif
+      stasiun_asal:
+        type: string
+        minLength: 3
+        maxLength: 100
+        example: Gambir
+      stasiun_tujuan:
+        type: string
+        minLength: 3
+        maxLength: 100
+        example: Yogyakarta
+      kota_tujuan:
+        type: string
+        minLength: 2
+        maxLength: 100
+        example: Yogyakarta
+      lat_tujuan:
+        type: number
+        minimum: -90
+        maximum: 90
+        example: -7.7956
+      lon_tujuan:
+        type: number
+        minimum: -180
+        maximum: 180
+        example: 110.3695
+      jam_berangkat:
+        type: string
+        pattern: ^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$
+        example: '09:00'
+      jam_tiba:
+        type: string
+        pattern: ^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$
+        example: '16:00'
+      harga:
+        type: integer
+        minimum: 1000
+        example: 520000
+      kapasitas:
+        type: integer
+        minimum: 1
+        maximum: 1000
+        example: 350
+  KeretaRingkas:
+    type: object
+    properties:
+      id:
+        type: integer
+        example: 2
+      kode_kereta:
+        type: string
+        example: TKS-01
+      nama_kereta:
+        type: string
+        example: Taksaka
+      kelas:
+        type: string
+        enum:
+          - Ekonomi
+          - Bisnis
+          - Eksekutif
+      stasiun_asal:
+        type: string
+        example: Gambir
+      stasiun_tujuan:
+        type: string
+        example: Yogyakarta
+      jam_berangkat:
+        type: string
+        example: '09:00'
+      jam_tiba:
+        type: string
+        example: '16:00'
+      harga:
+        type: integer
+        example: 520000
+  Pemesanan:
+    type: object
+    properties:
+      id:
+        type: integer
+        example: 7
+      kode_booking:
+        type: string
+        example: JR-20261221-A1B2C3
+      user:
+        $ref: '#/definitions/UserRingkas'
+      kereta:
+        $ref: '#/definitions/KeretaRingkas'
+      tanggal_keberangkatan:
+        type: string
+        example: '2027-01-05'
+      jumlah_penumpang:
+        type: integer
+        example: 2
+      total_harga:
+        type: integer
+        example: 1040000
+      status:
+        type: string
+        enum:
+          - menunggu
+          - dikonfirmasi
+          - dibatalkan
+      catatan:
+        type: string
+        x-nullable: true
+        example: Dekat jendela
+      info_hari_libur:
+        type: object
+        x-nullable: true
+        properties:
+          tanggal:
+            type: string
+            example: '2027-01-01'
+          nama:
+            type: string
+            example: Tahun Baru Masehi
+      created_at:
+        type: string
+        example: '2026-12-21 10:15:00'
+      updated_at:
+        type: string
+        example: '2026-12-21 10:15:00'
+  Log:
+    type: object
+    properties:
+      id:
+        type: integer
+        example: 123
+      waktu:
+        type: string
+        example: '2026-12-21 10:15:02.431'
+      tipe:
+        type: string
+        enum:
+          - request
+          - pihak_ketiga
+      method:
+        type: string
+        example: POST
+      path:
+        type: string
+        example: /pemesanan
+      status:
+        type: integer
+        example: 201
+      ip:
+        type: string
+        example: 172.18.0.1
+      username:
+        type: string
+        x-nullable: true
+        example: penumpang
+      durasi_ms:
+        type: integer
+        example: 42
+      keterangan:
+        type: string
+        x-nullable: true
+        example: sukses
+  Meta:
+    type: object
+    properties:
+      page:
+        type: integer
+        example: 1
+      limit:
+        type: integer
+        example: 10
+      total:
+        type: integer
+        example: 6
+      total_halaman:
+        type: integer
+        example: 1
+  Error:
+    type: object
+    properties:
+      status:
+        type: string
+        enum:
+          - gagal
+      kode:
+        type: integer
+        example: 404
+      pesan:
+        type: string
+        example: Endpoint tidak ditemukan.
+      errors:
+        type: object
+        additionalProperties:
+          type: array
+          items:
+            type: string
+  ValidationError:
+    allOf:
+      - $ref: '#/definitions/Error'
+      - type: object
+        properties:
+          kode:
+            type: integer
+            example: 422
+          pesan:
+            type: string
+            example: Validasi gagal
+          errors:
+            type: object
+            additionalProperties:
+              type: array
+              items:
+                type: string
+  Cuaca:
+    type: object
+    properties:
+      kereta:
+        type: object
+        properties:
+          id:
+            type: integer
+            example: 2
+          kode_kereta:
+            type: string
+            example: TKS-01
+          nama_kereta:
+            type: string
+            example: Taksaka
+          kota_tujuan:
+            type: string
+            example: Yogyakarta
+      lokasi:
+        type: object
+        properties:
+          kota:
+            type: string
+            example: Yogyakarta
+          latitude:
+            type: number
+            example: -7.7956
+          longitude:
+            type: number
+            example: 110.3695
+      cuaca:
+        type: object
+        properties:
+          suhu_c:
+            type: number
+            example: 29.4
+          terasa_c:
+            type: number
+            example: 31.1
+          kelembapan_persen:
+            type: integer
+            example: 78
+          kecepatan_angin_kmh:
+            type: number
+            example: 12.3
+          curah_hujan_mm:
+            type: number
+            example: 0
+          kode_cuaca:
+            type: integer
+            example: 3
+          kondisi:
+            type: string
+            example: Berawan
+          waktu_lokal:
+            type: string
+            example: 2026-12-21T14:00
+      sumber:
+        type: object
+        properties:
+          nama:
+            type: string
+            example: Open-Meteo
+          url:
+            type: string
+            example: https://open-meteo.com
+          lisensi:
+            type: string
+            example: CC BY 4.0
+      diambil_dari:
+        type: string
+        enum:
+          - live
+          - cache
+        example: live
+      peringatan:
+        type: string
+        example: Layanan cuaca tidak dapat dihubungi; menampilkan data terakhir.
+  HariLibur:
+    type: object
+    properties:
+      tahun:
+        type: integer
+        example: 2027
+      jumlah:
+        type: integer
+        example: 16
+      hari_libur:
+        type: array
+        items:
+          type: object
+          properties:
+            tanggal:
+              type: string
+              example: '2027-01-01'
+            nama:
+              type: string
+              example: Tahun Baru Masehi
+            nama_inggris:
+              type: string
+              example: New Year's Day
+            jenis:
+              type: array
+              items:
+                type: string
+              example:
+                - Public
+      sumber:
+        type: object
+        properties:
+          nama:
+            type: string
+            example: Nager.Date
+          url:
+            type: string
+            example: https://date.nager.at
+      diambil_dari:
+        type: string
+        enum:
+          - live
+          - cache
+        example: live
+      peringatan:
+        type: string
+        example: Layanan hari libur tidak dapat dihubungi; menampilkan data terakhir.

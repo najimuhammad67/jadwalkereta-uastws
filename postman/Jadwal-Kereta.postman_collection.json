@@ -1,0 +1,2342 @@
+{
+  "info": {
+    "_postman_id": "257cfa15-0b68-4bc8-89c4-5978c5471d1f",
+    "name": "Jadwal Kereta API - Tugas Akhir TWS",
+    "description": "Koleksi Postman untuk API Jadwal Kereta (PHP 8.2 + PDO, tanpa framework).\nPemilik: Muhammad Najiyullah (NIM 22670124) - Tugas Akhir Teknologi Web Service, R7A.\n\n## Cara menjalankan\n1. Pastikan API berjalan di `http://localhost:8080` (Docker: `docker compose up -d --build`)\n   dengan database dari seed (`database/01-schema.sql` + `database/02-seed.sql`).\n2. Jalankan dari root proyek:\n   `npx newman run postman/Jadwal-Kereta.postman_collection.json --env-var baseUrl=http://localhost:8080`\n\n## Catatan\n- Koleksi ini mengandalkan data seed: akun `admin`, `petugas`, `penumpang`, `rina`,\n  kereta `id=2`/`TKS-01`, dan pemesanan seed milik `rina`.\n- Folder 5 (Pihak Ketiga) membutuhkan akses internet dari server ke Open-Meteo dan Nager.Date.\n- Koleksi membuat data uji baru (akun `budi…`, kereta `T…`) dengan nama unik berbasis waktu,\n  lalu menghapus kereta dan pemesanan uji di akhir. Jalankan pada database yang baru di-seed\n  agar hasil paling bersih.\n- Semua variabel (`baseUrl`, token, id) diisi otomatis oleh skrip pre-request/test.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Autentikasi (F1 & F3)",
+      "description": "Registrasi (role selalu penumpang), login JWT (rate limited), dan GET /auth/me.",
+      "item": [
+        {
+          "name": "Register akun baru (role dari body diabaikan)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const username = 'budi' + String(Date.now()).slice(-8);",
+                  "pm.collectionVariables.set('usernameBaru', username);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('status sukses dan role selalu penumpang', () => {",
+                  "  pm.expect(body.status).to.eql('sukses');",
+                  "  pm.expect(body.data.role).to.eql('penumpang');",
+                  "  pm.expect(body.data.username).to.eql(pm.collectionVariables.get('usernameBaru'));",
+                  "  pm.expect(body.data.email).to.eql(pm.collectionVariables.get('usernameBaru') + '@example.com');",
+                  "  pm.expect(body.data.id).to.be.a('number');",
+                  "});",
+                  "pm.test('respons tanpa password atau hash', () => {",
+                  "  pm.expect(body.data).to.not.have.property('password');",
+                  "  pm.expect(pm.response.text()).to.not.include('$2y$');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "register"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nama\": \"Budi Santoso\",\n  \"username\": \"{{usernameBaru}}\",\n  \"email\": \"{{usernameBaru}}@example.com\",\n  \"password\": \"{{passwordBaru}}\",\n  \"role\": \"admin\",\n  \"is_admin\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Login admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200, token Bearer JWT', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('sukses');",
+                  "  pm.expect(body.data.token_type).to.eql('Bearer');",
+                  "  pm.expect(body.data.expires_in).to.be.a('number').and.above(0).and.at.most(3600);",
+                  "  pm.expect(body.data.token.split('.')).to.have.lengthOf(3);",
+                  "  pm.collectionVariables.set('adminToken', body.data.token);",
+                  "  pm.collectionVariables.set('adminId', body.data.user.id);",
+                  "});",
+                  "pm.test('user admin tanpa password', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.user.username).to.eql('admin');",
+                  "  pm.expect(body.data.user.role).to.eql('admin');",
+                  "  pm.expect(body.data.user).to.not.have.property('password');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"admin123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Login petugas",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan token petugas tersimpan', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.user.role).to.eql('petugas');",
+                  "  pm.collectionVariables.set('petugasToken', body.data.token);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"petugas\",\n  \"password\": \"petugas123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Login penumpang",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan token penumpang tersimpan', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.user.role).to.eql('penumpang');",
+                  "  pm.collectionVariables.set('penumpangToken', body.data.token);",
+                  "  pm.collectionVariables.set('penumpangId', body.data.user.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"penumpang\",\n  \"password\": \"penumpang123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Login gagal (password salah) → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "const body = pm.response.json();",
+                  "pm.test('pesan seragam dan tanpa token', () => {",
+                  "  pm.expect(body.status).to.eql('gagal');",
+                  "  pm.expect(body.kode).to.eql(401);",
+                  "  pm.expect(body.pesan).to.eql('Username/email atau password salah.');",
+                  "  pm.expect(body).to.not.have.property('data');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "login"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{usernameBaru}}\",\n  \"password\": \"salah-sekali\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Profil saya (GET /auth/me)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 sesuai token', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.username).to.eql('penumpang');",
+                  "  pm.expect(body.data.role).to.eql('penumpang');",
+                  "  pm.expect(body.data.created_at).to.be.a('string');",
+                  "  pm.expect(body.data).to.not.have.property('password');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{penumpangToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Profil tanpa token → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401 dan pesan token tidak ditemukan', () => {",
+                  "  pm.response.to.have.status(401);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.pesan).to.eql('Token tidak ditemukan. Sertakan header Authorization: Bearer <token>.');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "auth",
+                "me"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Pengguna (F2)",
+      "description": "Daftar pengguna dan perubahan role. Hanya admin; role langsung berlaku ke token lama.",
+      "item": [
+        {
+          "name": "Daftar pengguna (admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan meta paginasi lengkap', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.meta).to.include.keys('page', 'limit', 'total', 'total_halaman');",
+                  "  pm.expect(body.data).to.be.an('array');",
+                  "});",
+                  "pm.test('menemukan akun rina dan tanpa password/hash', () => {",
+                  "  const body = pm.response.json();",
+                  "  const rina = body.data.find((u) => u.username === 'rina');",
+                  "  pm.expect(rina, 'akun rina tersedia di seed').to.be.an('object');",
+                  "  pm.collectionVariables.set('rinaId', rina.id);",
+                  "  pm.expect(body.data.every((u) => !('password' in u))).to.eql(true);",
+                  "  pm.expect(pm.response.text()).to.not.include('$2y$');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users?limit=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "100"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Daftar pengguna sebagai penumpang → 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 403', () => pm.response.to.have.status(403));",
+                  "pm.test('pesan akses ditolak', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.kode).to.eql(403);",
+                  "  pm.expect(body.pesan).to.eql('Anda tidak memiliki akses ke resource ini.');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{penumpangToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Ubah role rina → petugas",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan role menjadi petugas', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.username).to.eql('rina');",
+                  "  pm.expect(body.data.role).to.eql('petugas');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/{{rinaId}}/role",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "{{rinaId}}",
+                "role"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"petugas\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Kembalikan role rina → penumpang",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan role kembali penumpang', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.role).to.eql('penumpang');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/{{rinaId}}/role",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "{{rinaId}}",
+                "role"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"penumpang\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Ubah role oleh penumpang → 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{penumpangToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/{{rinaId}}/role",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "{{rinaId}}",
+                "role"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"admin\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Ubah role tidak valid → 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 422 dengan errors.role', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.pesan).to.eql('Validasi gagal');",
+                  "  pm.expect(body.errors).to.have.property('role');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/users/{{rinaId}}/role",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "users",
+                "{{rinaId}}",
+                "role"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"raja\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Kereta (F4 - objek UTS)",
+      "description": "CRUD /kereta: publik untuk baca, admin+petugas untuk tambah/ubah, hanya admin untuk hapus.",
+      "item": [
+        {
+          "name": "Daftar kereta + paginasi & sort harga",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200, 2 item, meta konsisten', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data).to.be.an('array').with.lengthOf(2);",
+                  "  pm.expect(body.meta.page).to.eql(1);",
+                  "  pm.expect(body.meta.limit).to.eql(2);",
+                  "  pm.expect(body.meta.total).to.be.at.least(6);",
+                  "  pm.expect(body.meta.total_halaman).to.eql(Math.ceil(body.meta.total / 2));",
+                  "});",
+                  "pm.test('urut harga menurun', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data[0].harga).to.be.at.least(body.data[1].harga);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/kereta?page=1&limit=2&sort=harga:desc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "2"
+                },
+                {
+                  "key": "sort",
+                  "value": "harga:desc"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Cari kereta (q=malang)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan menemukan minimal 2 kereta', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.meta.total).to.be.at.least(2);",
+                  "  pm.expect(body.data.length).to.be.at.least(2);",
+                  "});",
+                  "pm.test('semua hasil cocok dengan kata kunci', () => {",
+                  "  const body = pm.response.json();",
+                  "  const fields = ['kode_kereta', 'nama_kereta', 'stasiun_asal', 'stasiun_tujuan', 'kota_tujuan'];",
+                  "  const allMatch = body.data.every((item) =>",
+                  "    fields.some((f) => String(item[f]).toLowerCase().includes('malang'))",
+                  "  );",
+                  "  pm.expect(allMatch).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/kereta?q=malang",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "malang"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter kelas Eksekutif",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200, semua hasil kelas Eksekutif', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.length).to.be.at.least(3);",
+                  "  pm.expect(body.data.every((k) => k.kelas === 'Eksekutif')).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/kereta?kelas=Eksekutif&limit=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta"
+              ],
+              "query": [
+                {
+                  "key": "kelas",
+                  "value": "Eksekutif"
+                },
+                {
+                  "key": "limit",
+                  "value": "100"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Detail kereta TKS-01",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan data sesuai seed', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.id).to.eql(2);",
+                  "  pm.expect(body.data.kode_kereta).to.eql('TKS-01');",
+                  "  pm.expect(body.data.nama_kereta).to.eql('Taksaka');",
+                  "  pm.expect(body.data.harga).to.eql(520000);",
+                  "  pm.expect(body.data.lat_tujuan).to.be.a('number');",
+                  "  pm.expect(body.data.jam_berangkat).to.eql('09:00');",
+                  "  pm.collectionVariables.set('keretaId', body.data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/kereta/2",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta",
+                "2"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Tambah kereta (petugas)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const kode = 'T' + Date.now().toString(36).toUpperCase().slice(-5);",
+                  "pm.collectionVariables.set('kodeKeretaBaru', kode);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 201 dan kode unik tersimpan', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.kode_kereta).to.eql(pm.collectionVariables.get('kodeKeretaBaru'));",
+                  "  pm.expect(body.data.nama_kereta).to.eql('Kereta Postman');",
+                  "  pm.expect(body.data.harga).to.eql(200000);",
+                  "  pm.expect(body.data.kapasitas).to.eql(100);",
+                  "  pm.expect(body.data.jam_berangkat).to.eql('10:00');",
+                  "  pm.collectionVariables.set('keretaBaruId', body.data.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{petugasToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/kereta",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kode_kereta\": \"{{kodeKeretaBaru}}\",\n  \"nama_kereta\": \"Kereta Postman\",\n  \"kelas\": \"Bisnis\",\n  \"stasiun_asal\": \"Gambir\",\n  \"stasiun_tujuan\": \"Bandung\",\n  \"kota_tujuan\": \"Bandung\",\n  \"lat_tujuan\": -6.9147,\n  \"lon_tujuan\": 107.6098,\n  \"jam_berangkat\": \"10:00\",\n  \"jam_tiba\": \"13:00\",\n  \"harga\": 200000,\n  \"kapasitas\": 100\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Tambah kereta kode duplikat → 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 409 kode sudah digunakan', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.pesan).to.eql('Kode kereta sudah digunakan.');",
+                  "  pm.expect(body.errors).to.have.property('kode_kereta');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{petugasToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/kereta",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kode_kereta\": \"{{kodeKeretaBaru}}\",\n  \"nama_kereta\": \"Kereta Duplikat\",\n  \"kelas\": \"Bisnis\",\n  \"stasiun_asal\": \"Gambir\",\n  \"stasiun_tujuan\": \"Bandung\",\n  \"kota_tujuan\": \"Bandung\",\n  \"lat_tujuan\": -6.9147,\n  \"lon_tujuan\": 107.6098,\n  \"jam_berangkat\": \"10:00\",\n  \"jam_tiba\": \"13:00\",\n  \"harga\": 200000,\n  \"kapasitas\": 100\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Tambah kereta tidak valid → 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 422 dengan errors tiap field', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.pesan).to.eql('Validasi gagal');",
+                  "  ['kode_kereta', 'nama_kereta', 'kelas', 'lat_tujuan', 'lon_tujuan', 'jam_berangkat', 'jam_tiba', 'harga', 'kapasitas'].forEach((field) => {",
+                  "    pm.expect(body.errors, field).to.have.property(field);",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{petugasToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/kereta",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kode_kereta\": \"ab\",\n  \"nama_kereta\": \"X\",\n  \"kelas\": \"VIP\",\n  \"stasiun_asal\": \"A\",\n  \"stasiun_tujuan\": \"B\",\n  \"kota_tujuan\": \"C\",\n  \"lat_tujuan\": 91,\n  \"lon_tujuan\": -181,\n  \"jam_berangkat\": \"25:00\",\n  \"jam_tiba\": \"9 pagi\",\n  \"harga\": 500,\n  \"kapasitas\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Tambah kereta sebagai penumpang → 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{penumpangToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/kereta",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kode_kereta\": \"PEN-01\",\n  \"nama_kereta\": \"Tidak Boleh\",\n  \"kelas\": \"Ekonomi\",\n  \"stasiun_asal\": \"Gambir\",\n  \"stasiun_tujuan\": \"Bandung\",\n  \"kota_tujuan\": \"Bandung\",\n  \"lat_tujuan\": -6.9147,\n  \"lon_tujuan\": 107.6098,\n  \"jam_berangkat\": \"10:00\",\n  \"jam_tiba\": \"13:00\",\n  \"harga\": 100000,\n  \"kapasitas\": 50\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Ubah kereta (petugas)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan data terupdate', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.harga).to.eql(225000);",
+                  "  pm.expect(body.data.kapasitas).to.eql(120);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{petugasToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/kereta/{{keretaBaruId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta",
+                "{{keretaBaruId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kode_kereta\": \"{{kodeKeretaBaru}}\",\n  \"nama_kereta\": \"Kereta Postman\",\n  \"kelas\": \"Bisnis\",\n  \"stasiun_asal\": \"Gambir\",\n  \"stasiun_tujuan\": \"Bandung\",\n  \"kota_tujuan\": \"Bandung\",\n  \"lat_tujuan\": -6.9147,\n  \"lon_tujuan\": 107.6098,\n  \"jam_berangkat\": \"10:00\",\n  \"jam_tiba\": \"13:00\",\n  \"harga\": 225000,\n  \"kapasitas\": 120\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Ubah kereta sebagai penumpang → 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{penumpangToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/kereta/{{keretaBaruId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta",
+                "{{keretaBaruId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kode_kereta\": \"PEN-02\",\n  \"nama_kereta\": \"Tidak Boleh\",\n  \"kelas\": \"Ekonomi\",\n  \"stasiun_asal\": \"Gambir\",\n  \"stasiun_tujuan\": \"Bandung\",\n  \"kota_tujuan\": \"Bandung\",\n  \"lat_tujuan\": -6.9147,\n  \"lon_tujuan\": 107.6098,\n  \"jam_berangkat\": \"10:00\",\n  \"jam_tiba\": \"13:00\",\n  \"harga\": 100000,\n  \"kapasitas\": 50\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Hapus kereta sebagai petugas → 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 403 (hanya admin yang boleh menghapus)', () => {",
+                  "  pm.response.to.have.status(403);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{petugasToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/kereta/{{keretaBaruId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta",
+                "{{keretaBaruId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Hapus kereta sebagai admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan id sesuai', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.id).to.eql(Number(pm.collectionVariables.get('keretaBaruId')));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/kereta/{{keretaBaruId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta",
+                "{{keretaBaruId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Detail kereta terhapus → 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.pesan).to.eql('Kereta tidak ditemukan.');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/kereta/{{keretaBaruId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta",
+                "{{keretaBaruId}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Pemesanan (F4 - resource kedua)",
+      "description": "Relasi FK ke users & kereta, kapasitas transaksional, aturan kepemilikan dan transisi status.",
+      "item": [
+        {
+          "name": "Ambil kereta untuk dipesan (TKS-01)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan TKS-01 tersedia', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  const tks = body.data.find((k) => k.kode_kereta === 'TKS-01');",
+                  "  pm.expect(tks, 'kereta TKS-01 ada').to.be.an('object');",
+                  "  pm.collectionVariables.set('keretaPesanId', tks.id);",
+                  "  pm.collectionVariables.set('hargaKereta', tks.harga);",
+                  "  pm.expect(tks.kapasitas).to.be.at.least(10);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/kereta?limit=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "100"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Buat pemesanan (penumpang)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = new Date();",
+                  "d.setDate(d.getDate() + 10);",
+                  "const yyyy = d.getFullYear();",
+                  "const mm = String(d.getMonth() + 1).padStart(2, '0');",
+                  "const dd = String(d.getDate()).padStart(2, '0');",
+                  "pm.collectionVariables.set('tanggalPesan', yyyy + '-' + mm + '-' + dd);"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 201 dan field server ditentukan server', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.user.id).to.eql(Number(pm.collectionVariables.get('penumpangId')));",
+                  "  pm.expect(body.data.status).to.eql('menunggu');",
+                  "  pm.expect(body.data.total_harga).to.eql(Number(pm.collectionVariables.get('hargaKereta')) * 2);",
+                  "  pm.expect(body.data).to.have.property('info_hari_libur');",
+                  "  pm.collectionVariables.set('pemesananId', body.data.id);",
+                  "});",
+                  "pm.test('format kode_booking JR-YYYYMMDD-XXXXXX', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.kode_booking).to.match(/^JR-\\d{8}-[A-Z0-9]{6}$/);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{penumpangToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/pemesanan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pemesanan"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kereta_id\": \"{{keretaPesanId}}\",\n  \"tanggal_keberangkatan\": \"{{tanggalPesan}}\",\n  \"jumlah_penumpang\": 2,\n  \"catatan\": \"Uji Postman\",\n  \"user_id\": 1,\n  \"total_harga\": 1,\n  \"status\": \"dikonfirmasi\",\n  \"kode_booking\": \"HACK-1\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Daftar pemesanan milik sendiri (penumpang)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan hanya memuat pemesanan milik sendiri', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  const me = Number(pm.collectionVariables.get('penumpangId'));",
+                  "  pm.expect(body.data.length).to.be.above(0);",
+                  "  pm.expect(body.data.every((p) => p.user.id === me)).to.eql(true);",
+                  "});",
+                  "pm.test('pemesanan yang baru dibuat ada di daftar', () => {",
+                  "  const body = pm.response.json();",
+                  "  const id = Number(pm.collectionVariables.get('pemesananId'));",
+                  "  pm.expect(body.data.some((p) => p.id === id)).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{penumpangToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/pemesanan?limit=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pemesanan"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "100"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Daftar semua pemesanan (admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan memuat pemesanan pengguna lain', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  const me = Number(pm.collectionVariables.get('penumpangId'));",
+                  "  const mine = Number(pm.collectionVariables.get('pemesananId'));",
+                  "  pm.expect(body.data.some((p) => p.id === mine)).to.eql(true);",
+                  "  const other = body.data.find((p) => p.user.id !== me && p.id !== mine);",
+                  "  pm.expect(other, 'ada pemesanan milik pengguna lain (seed rina)').to.be.an('object');",
+                  "  pm.collectionVariables.set('pemesananLainId', other.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/pemesanan?limit=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pemesanan"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "100"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Detail pemesanan milik sendiri",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan relasi user/kereta lengkap', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.id).to.eql(Number(pm.collectionVariables.get('pemesananId')));",
+                  "  pm.expect(body.data.user.username).to.eql('penumpang');",
+                  "  pm.expect(body.data.kereta.kode_kereta).to.eql('TKS-01');",
+                  "  pm.expect(body.data.kereta).to.have.property('nama_kereta');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{penumpangToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/pemesanan/{{pemesananId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pemesanan",
+                "{{pemesananId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Detail pemesanan milik orang lain → 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 403 dan pesan kepemilikan', () => {",
+                  "  pm.response.to.have.status(403);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.pesan).to.eql('Anda tidak berhak mengakses pemesanan milik pengguna lain.');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{penumpangToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/pemesanan/{{pemesananLainId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pemesanan",
+                "{{pemesananLainId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Detail pemesanan tanpa token → 401",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/pemesanan/{{pemesananId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pemesanan",
+                "{{pemesananId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Konfirmasi pemesanan (petugas)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan berubah menjadi dikonfirmasi', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.status).to.eql('dikonfirmasi');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{petugasToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/pemesanan/{{pemesananId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pemesanan",
+                "{{pemesananId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"dikonfirmasi\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Penumpang edit setelah dikonfirmasi → 409",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 409 dan pesan yang sesuai', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.pesan).to.eql('Pemesanan yang sudah dikonfirmasi tidak dapat diubah.');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{penumpangToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/pemesanan/{{pemesananId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pemesanan",
+                "{{pemesananId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"catatan\": \"Coba ubah setelah dikonfirmasi\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Transisi status tidak sah (petugas) → 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 422 dikonfirmasi → menunggu ditolak untuk petugas', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.pesan).to.eql('Perubahan status tidak diizinkan.');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{petugasToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/pemesanan/{{pemesananId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pemesanan",
+                "{{pemesananId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"menunggu\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Hapus pemesanan sebagai petugas → 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 403 petugas tidak boleh menghapus', () => {",
+                  "  pm.response.to.have.status(403);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.pesan).to.eql('Petugas tidak diizinkan menghapus pemesanan.');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{petugasToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/pemesanan/{{pemesananId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pemesanan",
+                "{{pemesananId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Hapus pemesanan sebagai admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan id sesuai', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.id).to.eql(Number(pm.collectionVariables.get('pemesananId')));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/pemesanan/{{pemesananId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pemesanan",
+                "{{pemesananId}}"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Detail pemesanan terhapus → 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.pesan).to.eql('Pemesanan tidak ditemukan.');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/pemesanan/{{pemesananId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "pemesanan",
+                "{{pemesananId}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Pihak Ketiga (F6)",
+      "description": "Cuaca Open-Meteo & hari libur Nager.Date. Butuh koneksi internet dari server; hasil pertama live, panggilan berikutnya dari cache.",
+      "item": [
+        {
+          "name": "Cuaca kota tujuan (Open-Meteo)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan bentuk data cuaca lengkap', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.kereta.kode_kereta).to.eql('TKS-01');",
+                  "  pm.expect(body.data.lokasi.kota).to.eql('Yogyakarta');",
+                  "  pm.expect(body.data.cuaca.suhu_c).to.be.a('number');",
+                  "  pm.expect(body.data.cuaca.kondisi).to.be.a('string').and.not.empty;",
+                  "  pm.expect(body.data.sumber.nama).to.eql('Open-Meteo');",
+                  "  pm.expect(body.data.sumber.lisensi).to.eql('CC BY 4.0');",
+                  "  pm.expect(body.data.diambil_dari).to.be.oneOf(['live', 'cache']);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/kereta/2/cuaca",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta",
+                "2",
+                "cuaca"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Cuaca panggilan kedua → cache",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan diambil dari cache', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.diambil_dari).to.eql('cache');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/kereta/2/cuaca",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta",
+                "2",
+                "cuaca"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Hari libur nasional 2027 (Nager.Date)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan daftar hari libur terisi', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.tahun).to.eql(2027);",
+                  "  pm.expect(body.data.jumlah).to.be.above(0);",
+                  "  pm.expect(body.data.hari_libur).to.be.an('array').with.lengthOf(body.data.jumlah);",
+                  "  pm.expect(body.data.hari_libur[0]).to.include.keys('tanggal', 'nama', 'nama_inggris', 'jenis');",
+                  "  pm.expect(body.data.sumber.nama).to.eql('Nager.Date');",
+                  "  pm.expect(body.data.diambil_dari).to.be.oneOf(['live', 'cache']);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/hari-libur?tahun=2027",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "hari-libur"
+              ],
+              "query": [
+                {
+                  "key": "tahun",
+                  "value": "2027"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Hari libur tahun tidak valid → 422",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 422 dengan errors.tahun', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.pesan).to.eql('Validasi gagal');",
+                  "  pm.expect(body.errors).to.have.property('tahun');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/hari-libur?tahun=2019",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "hari-libur"
+              ],
+              "query": [
+                {
+                  "key": "tahun",
+                  "value": "2019"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Cuaca kereta tidak ada → 404",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 404', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.pesan).to.eql('Kereta tidak ditemukan.');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/kereta/999999/cuaca",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "kereta",
+                "999999",
+                "cuaca"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Log API (F5)",
+      "description": "Log request & panggilan pihak ketiga. Hanya admin. Tidak pernah memuat password, token, body, atau query string.",
+      "item": [
+        {
+          "name": "Daftar log (admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dengan meta dan field log lengkap', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.meta).to.include.keys('page', 'limit', 'total', 'total_halaman');",
+                  "  pm.expect(body.data).to.be.an('array');",
+                  "  pm.expect(body.data.length).to.be.at.most(5);",
+                  "  pm.expect(body.data.length).to.be.above(0);",
+                  "  const item = body.data[0];",
+                  "  ['id', 'waktu', 'tipe', 'method', 'path', 'status', 'ip', 'username', 'durasi_ms', 'keterangan'].forEach((key) => {",
+                  "    pm.expect(item, key).to.have.property(key);",
+                  "  });",
+                  "  pm.expect(item.waktu).to.match(/^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}$/);",
+                  "});",
+                  "pm.test('respons log tidak memuat token', () => {",
+                  "  pm.expect(pm.response.text()).to.not.include('Bearer ');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/logs?limit=5",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "logs"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "5"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter log status=200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan semua baris berstatus 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.length).to.be.above(0);",
+                  "  pm.expect(body.data.every((row) => row.status === 200)).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/logs?status=200&limit=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "logs"
+              ],
+              "query": [
+                {
+                  "key": "status",
+                  "value": "200"
+                },
+                {
+                  "key": "limit",
+                  "value": "100"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter log username=penumpang",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan semua username memuat penumpang', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.length).to.be.above(0);",
+                  "  pm.expect(body.data.every((row) => typeof row.username === 'string' && row.username.includes('penumpang'))).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/logs?username=penumpang&limit=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "logs"
+              ],
+              "query": [
+                {
+                  "key": "username",
+                  "value": "penumpang"
+                },
+                {
+                  "key": "limit",
+                  "value": "100"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Filter log tipe=pihak_ketiga",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200 dan log pihak ketiga tercatat', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.data.length).to.be.above(0);",
+                  "  pm.expect(body.data.every((row) => row.tipe === 'pihak_ketiga')).to.eql(true);",
+                  "  pm.expect(body.data.some((row) => row.status === 200)).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/logs?tipe=pihak_ketiga&limit=100",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "logs"
+              ],
+              "query": [
+                {
+                  "key": "tipe",
+                  "value": "pihak_ketiga"
+                },
+                {
+                  "key": "limit",
+                  "value": "100"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Daftar log sebagai penumpang → 403",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{penumpangToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/logs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "logs"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "petugasToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "penumpangToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "adminId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "penumpangId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "rinaId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "keretaId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "keretaBaruId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "kodeKeretaBaru",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "keretaPesanId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "hargaKereta",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "pemesananId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "pemesananLainId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "usernameBaru",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "passwordBaru",
+      "value": "rahasia123",
+      "type": "string"
+    },
+    {
+      "key": "tanggalPesan",
+      "value": "",
+      "type": "string"
+    }
+  ]
+}

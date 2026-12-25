@@ -1,0 +1,11 @@
+Options -Indexes
+
+RewriteEngine On
+
+# Teruskan header Authorization ke PHP (sebagian konfigurasi Apache menghapusnya).
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+# Semua request yang bukan file/folder nyata diarahkan ke front controller.
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.php [QSA,L]
